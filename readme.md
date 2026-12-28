@@ -1,85 +1,67 @@
 # fencen
 
-Safe and simple utilities for wrapping code in Markdown-style fences.
+Wrap code in Markdown fences that don’t collide with the content.
+
+```sh
+bun add fencen
+```
 
 ## Usage
 
 ```ts
-import fencen, {blockFences, inlineFences, pickFence} from 'fencen'
+import fencen from 'fencen'
 
-fencen('hello')
-// ```
-// hello
-// ```
-
-const fence = pickFence('hello')
-fence.opener() // '```\n'
-fence.closer() // '\n```'
-
-fencen('hello ` world', {inline: true})
-// `` hello ` world ``
-
-fencen('const value = 1', {inline: true, language: 'ts'})
-// <code language="ts">const value = 1</code>
+fencen('hello') // '```\nhello\n```'
+fencen.block('const x = 1', {language: 'ts'}) // '```ts\nconst x = 1\n```'
+fencen.inline('hello ` world') // '`` hello ` world ``'
+fencen('\nhello\n', {inline: 'auto'}) // '`hello`'
 ```
 
-`pickFence` returns a `Fence` with `opener()` and `closer()` renderers. Block Markdown fences render `language` after the opener. Inline output with a language uses the XML `<code language="…">` fence because Markdown inline-code fences have no language syntax. XML attribute values are escaped.
+`fencen` defaults to a block. `fencen.inline` and `fencen.block` set `inline` to `true` and `false`, respectively. With `inline: 'auto'`, a single line after trimming gets an inline fence and multiple lines get a block.
+
+A nonempty `language` always selects a block, even with `fencen.inline`. Markdown blocks append the language directly to the opening delimiter, so use a single-line language identifier like `ts`. The `<code>` block fallback omits the language.
 
 ## Trimming
 
-`trim` accepts a boolean or object:
+The default, `trim: true`, removes only surrounding blank lines. Use `trim: false` to preserve the input exactly or select individual operations. In an object, omitted options are off.
 
 ```ts
-fencen(input, {
+fencen('  one  \r\n    two\t', {
   trim: {
     vertical: true,
     lines: true,
     indentation: true,
   },
-})
+}) // '```\none\r\n  two\n```'
 ```
 
-`trim: true` is equivalent to:
+- `vertical` removes surrounding blank lines.
+- `lines` removes trailing whitespace from each line.
+- `indentation` removes the minimum leading whitespace count across nonblank lines. Tabs count as one character.
+
+Internal line endings are preserved. Fence selection uses the trimmed content.
+
+## Choosing a fence directly
+
+`pickFence(input, inline = false, language?)` skips trimming and returns the first candidate whose `isSafe(input, language)` succeeds. It throws a `RangeError` if none fits.
 
 ```ts
-{
-  vertical: true,
-  lines: false,
-  indentation: false,
-}
+import {pickFence} from 'fencen'
+
+const block = pickFence('```')
+block.opener() // '````\n'
+block.closer() // '\n````'
+
+const inline = pickFence('value', true, 'ts')
+inline.opener({language: 'ts'}) // '<code language="ts">'
+inline.closer() // '</code>'
 ```
 
-`vertical` removes surrounding blank lines, `lines` trims trailing whitespace from each line and `indentation` removes shared leading indentation. `trim` defaults to `true`.
+Unlike `fencen`, `pickFence` honors an explicit inline request with a language. It selects the `<code>` renderer, which escapes the language attribute when you pass it to `opener`.
 
-## Fence candidates
+The exported arrays list candidates in preference order:
 
-`blockFences` and `inlineFences` are static arrays. `pickFence` checks them in order and throws a `RangeError` if none is safe.
+- `blockFences`: 3–6 backticks, 3–6 tildes, 7 backticks, 7 tildes, 8 backticks and finally `<code>` on separate lines. A matching delimiter after 0–3 spaces at the start of any line rules out that candidate.
+- `inlineFences`: 1–4 backticks, then `<code>`. Any occurrence of the delimiter rules it out. Multi-backtick fences add one space on each side of the content.
 
-Block candidates are:
-
-```text
-```
-````
-`````
-``````
-~~~
-~~~~
-~~~~~
-~~~~~~
-```````
-~~~~~~~
-````````
-<code>
-```
-
-Inline candidates are:
-
-```text
-`
-``
-```
-````
-<code>
-```
-
-Multi-backtick inline fences include a trailing space in the opener and a leading space in the closer. The single-backtick fence and `<code>` fallback are unspaced.
+Both `<code>` fallbacks reject literal `<code>` and `</code>` in the input. They don’t escape the body or sanitize HTML.

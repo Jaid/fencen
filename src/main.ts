@@ -1,8 +1,6 @@
 import {pickFence} from '#src/pickFence.ts'
 
-export {default as blockFences} from '#src/blockFences.ts'
-export {default as inlineFences} from '#src/inlineFences.ts'
-export {pickFence} from '#src/pickFence.ts'
+export {blockFences, inlineFences, pickFence} from '#src/pickFence.ts'
 
 type TrimOptions = {
   indentation?: boolean
@@ -16,118 +14,55 @@ type Options = {
   trim?: TrimOptions
 }
 
-type ResolvedTrimOptions = {
-  indentation: boolean
-  lines: boolean
-  vertical: boolean
+const lineBreakPattern = /[\n\r\u{2028}\u{2029}]/u
+const trimVertical = (input: string) => {
+  const start = input.search(/^.*?\S/mu)
+  if (start === -1) {
+    return ''
+  }
+  const lastContentEnd = input.trimEnd().length
+  const lineBreak = input.slice(lastContentEnd).search(lineBreakPattern)
+  return input.slice(start, lineBreak === -1 ? undefined : lastContentEnd + lineBreak)
 }
-
-type Line = {
-  content: string
-  lineBreak: string
-}
-
-const lineBreakPattern = /\r\n|[\n\r\u2028\u2029]/gu
-const lineBreakSearchPattern = /\r\n|[\n\r\u2028\u2029]/u
-const whitespaceOnlyPattern = /^\s*$/u
-const resolveTrimOptions = (options: TrimOptions = true): ResolvedTrimOptions => {
-  if (typeof options === 'boolean') {
-    return {
-      vertical: options,
-      lines: false,
-      indentation: false,
+const getSharedIndentation = (input: string) => {
+  let shared = Infinity
+  for (const [line] of input.matchAll(/.+/gu)) {
+    const length = line.search(/\S/u)
+    if (length === 0) {
+      return 0
+    }
+    if (length > 0) {
+      shared = Math.min(shared, length)
     }
   }
-  return {
-    vertical: options.vertical ?? false,
-    lines: options.lines ?? false,
-    indentation: options.indentation ?? false,
-  }
+  return shared === Infinity ? 0 : shared
 }
-const splitLines = (input: string): Array<Line> => {
-  const lines: Array<Line> = []
-  let start = 0
-  for (const match of input.matchAll(lineBreakPattern)) {
-    const index = match.index
-    lines.push({
-      content: input.slice(start, index),
-      lineBreak: match[0],
-    })
-    start = index + match[0].length
+const trimInput = (input: string, trim: TrimOptions = true) => {
+  const {vertical, lines, indentation} = typeof trim === 'boolean' ? {vertical: trim} : trim
+  const content = vertical ? trimVertical(input) : input
+  const indent = indentation ? getSharedIndentation(content) : 0
+  if (!lines && !indent) {
+    return content
   }
-  lines.push({
-    content: input.slice(start),
-    lineBreak: '',
+  return content.replaceAll(/.+/gu, line => {
+    const value = line.slice(indent)
+    return lines ? value.trimEnd() : value
   })
-  return lines
-}
-const getSharedIndentationLength = (lines: Array<Line>) => {
-  const contentLines = lines.filter(line => !whitespaceOnlyPattern.test(line.content))
-  if (contentLines.length === 0) {
-    return 0
-  }
-  return Math.min(...contentLines.map(line => /^\s*/u.exec(line.content)![0].length))
-}
-const trimInput = (input: string, options: TrimOptions = true) => {
-  const resolved = resolveTrimOptions(options)
-  if (!resolved.vertical && !resolved.lines && !resolved.indentation) {
-    return input
-  }
-  const lines = splitLines(input)
-  if (resolved.lines) {
-    for (const line of lines) {
-      line.content = line.content.trimEnd()
-    }
-  }
-  if (resolved.vertical) {
-    while (lines.length > 0 && whitespaceOnlyPattern.test(lines[0].content)) {
-      lines.shift()
-    }
-    while (lines.length > 0 && whitespaceOnlyPattern.test(lines.at(-1)!.content)) {
-      lines.pop()
-    }
-    if (lines.length > 0) {
-      lines.at(-1)!.lineBreak = ''
-    }
-  }
-  if (resolved.indentation) {
-    const sharedIndentationLength = getSharedIndentationLength(lines)
-    if (sharedIndentationLength > 0) {
-      for (const line of lines) {
-        line.content = line.content.slice(sharedIndentationLength)
-      }
-    }
-  }
-  return lines.map(line => line.content + line.lineBreak).join('')
-}
-const shouldUseInlineFence = (input: string, inline: Options['inline'], language?: string) => {
-  if (language) {
-    return false
-  }
-  if (inline === 'auto') {
-    return !lineBreakSearchPattern.test(input)
-  }
-  return inline ?? false
 }
 const fencen = (input: string, options: Options = {}) => {
-  const content = trimInput(input, options.trim)
-  const inline = shouldUseInlineFence(content, options.inline, options.language)
-  const fence = pickFence(content, inline, options.language)
-  const opener = fence.opener({language: options.language})
-  const closer = fence.closer()
-  return `${opener}${content}${closer}`
+  const {inline = false, language, trim} = options
+  const content = trimInput(input, trim)
+  const useInline = !language && (inline === 'auto' ? !lineBreakPattern.test(content) : inline)
+  const fence = pickFence(content, useInline)
+  return `${fence.opener(options)}${content}${fence.closer()}`
 }
-fencen.inline = (input: string, options: Exclude<Options, 'inline'> = {}) => {
-  return fencen(input, {
-    ...options,
-    inline: true,
-  })
-}
-fencen.block = (input: string, options: Exclude<Options, 'inline'> = {}) => {
-  return fencen(input, {
-    ...options,
-    inline: false,
-  })
-}
+fencen.inline = (input: string, options?: Omit<Options, 'inline'>) => fencen(input, {
+  ...options,
+  inline: true,
+})
+fencen.block = (input: string, options?: Omit<Options, 'inline'>) => fencen(input, {
+  ...options,
+  inline: false,
+})
 
 export default fencen

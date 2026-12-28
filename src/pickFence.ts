@@ -1,48 +1,68 @@
-import type {Fence} from '#src/lib/types/Fence.ts'
-
-import blockFences from '#src/blockFences.ts'
-import inlineFences from '#src/inlineFences.ts'
-
-const lineBreakPattern = /\r\n|[\n\r\u2028\u2029]/u
-const getDelimiter = (fence: Fence) => {
-  return fence.opener().trimEnd()
-}
-const isCodeFence = (fence: Fence) => {
-  return getDelimiter(fence) === '<code>'
-}
-const isCodeFenceSafe = (input: string) => {
-  return !input.includes('<code>') && !input.includes('</code>')
-}
-const isBlockFenceSafe = (input: string, fence: Fence) => {
-  if (isCodeFence(fence)) {
-    return isCodeFenceSafe(input)
-  }
-  const delimiter = getDelimiter(fence)
-  for (const line of input.split(lineBreakPattern)) {
-    const lineWithoutIndentation = line.replace(/^ {0,3}/u, '')
-    if (lineWithoutIndentation.startsWith(delimiter)) {
-      return false
-    }
-  }
-  return true
-}
-const isInlineFenceSafe = (input: string, fence: Fence) => {
-  if (isCodeFence(fence)) {
-    return isCodeFenceSafe(input)
-  }
-  return !input.includes(getDelimiter(fence))
+type Fence = {
+  closer: () => string
+  isSafe: (input: string, language?: string) => boolean
+  opener: (payload?: {language?: string}) => string
 }
 
+const makeBlock = (character: '`' | '~', length: number): Fence => {
+  const delimiter = character.repeat(length)
+  const collision = new RegExp(`^ {0,3}${delimiter}`, 'mu')
+  return {
+    opener: payload => `${delimiter}${payload?.language ?? ''}\n`,
+    closer: () => `\n${delimiter}`,
+    isSafe: input => !collision.test(input),
+  }
+}
+const makeInline = (length: number): Fence => {
+  const delimiter = '`'.repeat(length)
+  const padding = length === 1 ? '' : ' '
+  return {
+    opener: () => `${delimiter}${padding}`,
+    closer: () => `${padding}${delimiter}`,
+    isSafe: (input, language) => !language && !input.includes(delimiter),
+  }
+}
+const isCodeSafe = (input: string) => !input.includes('<code>') && !input.includes('</code>')
+const escapeAttribute = (input: string) => input
+  .replaceAll('&', '&amp;')
+  .replaceAll('"', '&quot;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+
+export const blockFences: Array<Fence> = [
+  makeBlock('`', 3),
+  makeBlock('`', 4),
+  makeBlock('`', 5),
+  makeBlock('`', 6),
+  makeBlock('~', 3),
+  makeBlock('~', 4),
+  makeBlock('~', 5),
+  makeBlock('~', 6),
+  makeBlock('`', 7),
+  makeBlock('~', 7),
+  makeBlock('`', 8),
+  {
+    opener: () => '<code>\n',
+    closer: () => '\n</code>',
+    isSafe: isCodeSafe,
+  },
+]
+export const inlineFences: Array<Fence> = [
+  makeInline(1),
+  makeInline(2),
+  makeInline(3),
+  makeInline(4),
+  {
+    opener: payload => (payload?.language ? `<code language="${escapeAttribute(payload.language)}">` : '<code>'),
+    closer: () => '</code>',
+    isSafe: isCodeSafe,
+  },
+]
 export const pickFence = (input: string, inline = false, language?: string): Fence => {
-  let fences = blockFences
-  if (inline) {
-    fences = language ? inlineFences.slice(-1) : inlineFences
+  const candidates = inline ? inlineFences : blockFences
+  const fence = candidates.find(candidate => candidate.isSafe(input, language))
+  if (!fence) {
+    throw new RangeError('No safe fence is available.')
   }
-  for (const fence of fences) {
-    const isSafe = inline ? isInlineFenceSafe(input, fence) : isBlockFenceSafe(input, fence)
-    if (isSafe) {
-      return fence
-    }
-  }
-  throw new RangeError('No safe fence is available.')
+  return fence
 }
