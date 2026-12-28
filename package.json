@@ -1,6 +1,6 @@
 {
   "name": "fencen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "safe and simple utilities for wrapping code in Markdown-style fences",
   "funding": "https://github.com/sponsors/Jaid",
