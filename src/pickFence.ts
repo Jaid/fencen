@@ -9,8 +9,9 @@ type Fence = {
 const makeBlock = (character: '`' | '~', length: number): [string, Fence] => {
   const delimiter = character.repeat(length)
   const options = {
-    characters: [character],
-    minLength: length,
+    character,
+    fallbacks: [],
+    minimum: length,
     maximum: length,
     exhaustion: 'null',
   } as const
