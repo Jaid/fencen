@@ -1,167 +1,74 @@
-import type {Fence} from '#src/main.ts'
-
 import {describe, expect, test} from 'bun:test'
 
 import fencen, {blockFences, inlineFences, pickFence} from '#src/main.ts'
 
-const pair = (fence: Fence) => {
-  return [fence.opener().trimEnd(), fence.closer().trimStart()]
-}
-describe('blockFences', () => {
-  test('contains candidates in the requested order', () => {
-    expect(blockFences.map(pair)).toEqual([
-      ['```', '```'],
-      ['````', '````'],
-      ['`````', '`````'],
-      ['``````', '``````'],
-      ['~~~', '~~~'],
-      ['~~~~', '~~~~'],
-      ['~~~~~', '~~~~~'],
-      ['~~~~~~', '~~~~~~'],
-      ['```````', '```````'],
-      ['~~~~~~~', '~~~~~~~'],
-      ['````````', '````````'],
-      ['<code>', '</code>'],
-    ])
+describe('fence selection', () => {
+  test('checks line starts after up to three spaces, not arbitrary runs', () => {
+    const input = 'before ``````\r\n    ``````\r   ```ts\nafter'
+    expect(pickFence(input).opener()).toBe('````\n')
   })
-  test('renders language and line breaks', () => {
-    expect(blockFences[0].opener({language: 'ts'})).toBe('```ts\n')
-    expect(blockFences[0].closer()).toBe('\n```')
+  test('switches to tildes before longer backtick fences', () => {
+    const input = '``````\u{2028}~~~'
+    expect(fencen.block(input, {language: 'md'})).toBe('~~~~md\n``````\u{2028}~~~\n~~~~')
   })
-})
-describe('inlineFences', () => {
-  test('contains spaced multi-backtick fences', () => {
-    expect(inlineFences.map(fence => [fence.opener(), fence.closer()])).toEqual([
-      ['`', '`'],
-      ['`` ', ' ``'],
-      ['``` ', ' ```'],
-      ['```` ', ' ````'],
-      ['<code>', '</code>'],
-    ])
+  test('pads multi-backtick inline fences on both sides', () => {
+    expect(fencen.inline('`a``b`')).toBe('``` `a``b` ```')
+  })
+  test('uses the block fallback only when it can surround the input', () => {
+    const input = '````````\n~~~~~~~'
+    expect(blockFences.at(-1)).toBe(pickFence(input))
+    expect(fencen(input)).toBe(`<code>\n${input}\n</code>`)
+    expect(() => pickFence(`${input}\n<code>`)).toThrow(RangeError)
+  })
+  test('uses unpadded tags as the last inline candidate', () => {
+    expect(fencen('````', {inline: true})).toBe('<code>````</code>')
+    expect(() => fencen.inline('````</code>')).toThrow(RangeError)
+  })
+  test('honors an explicit inline language at the low-level renderer', () => {
+    const language = '"ts&xml<>'
+    const fence = pickFence('value', true, language)
+    expect(inlineFences.at(-1)).toBe(fence)
+    expect(fence.opener({language})).toBe('<code language="&quot;ts&amp;xml&lt;&gt;">')
+    expect(() => pickFence('</code>', true, language)).toThrow(RangeError)
   })
 })
-describe('pickFence', () => {
-  test('returns the first safe block fence by default', () => {
-    expect(pair(pickFence('hello'))).toEqual(['```', '```'])
+describe('rendering mode', () => {
+  test('auto decides after trimming and preserves internal line breaks', () => {
+    expect(fencen('\r\nhello\n', {inline: 'auto'})).toBe('`hello`')
+    expect(fencen('hello\u{2029}world', {inline: 'auto'})).toBe('```\nhello\u{2029}world\n```')
   })
-  test('advances through block fences', () => {
-    expect(pair(pickFence('```\n````\n`````\n``````'))).toEqual(['~~~', '~~~'])
-    expect(pair(pickFence('```\n````\n`````\n``````\n~~~'))).toEqual(['~~~~', '~~~~'])
-  })
-  test('detects block fences indented by up to three spaces', () => {
-    expect(pair(pickFence('before\n   ```\nafter'))).toEqual(['````', '````'])
-  })
-  test('supports different line-break styles', () => {
-    expect(pair(pickFence('before\r\n```\r\nafter'))).toEqual(['````', '````'])
-    expect(pair(pickFence('before\r```\rafter'))).toEqual(['````', '````'])
-  })
-  test('falls back to code tags for block content', () => {
-    const input = [
-      '```',
-      '````',
-      '`````',
-      '``````',
-      '~~~',
-      '~~~~',
-      '~~~~~',
-      '~~~~~~',
-      '```````',
-      '~~~~~~~',
-      '````````',
-    ].join('\n')
-    expect(pair(pickFence(input))).toEqual(['<code>', '</code>'])
-  })
-  test('throws when no block fence is safe', () => {
-    const input = [
-      '```',
-      '````',
-      '`````',
-      '``````',
-      '~~~',
-      '~~~~',
-      '~~~~~',
-      '~~~~~~',
-      '```````',
-      '~~~~~~~',
-      '````````',
-      '<code>',
-    ].join('\n')
-    expect(() => pickFence(input)).toThrow(RangeError)
-  })
-  test('returns spaced inline fences after the simple candidate', () => {
-    expect(pair(pickFence('hello', true))).toEqual(['`', '`'])
-    const double = pickFence('hello ` world', true)
-    expect([double.opener(), double.closer()]).toEqual(['`` ', ' ``'])
-    expect(pair(pickFence('` `` ``` ````', true))).toEqual(['<code>', '</code>'])
-  })
-})
-describe('TrimOptions', () => {
-  test('true enables only vertical trimming', () => {
-    expect(fencen('\n  hello  \n', {trim: true})).toBe('```\n  hello  \n```')
-  })
-  test('false preserves all input whitespace', () => {
-    expect(fencen('\nhello\n', {trim: false})).toBe('```\n\nhello\n\n```')
-  })
-  test('lines trims line endings independently', () => {
-    expect(fencen('  one  \n    two\t', {
-      trim: {lines: true},
-    })).toBe('```\n  one\n    two\n```')
-  })
-  test('indentation removes shared indentation independently', () => {
-    expect(fencen('  one  \n    two\t', {
-      trim: {indentation: true},
-    })).toBe('```\none  \n  two\t\n```')
-  })
-  test('object options can combine all trimming behaviors', () => {
-    const input = '\n    one  \n      two\t\n\n'
-    expect(fencen(input, {
-      trim: {
-        vertical: true,
-        lines: true,
-        indentation: true,
-      },
-    })).toBe('```\none\n  two\n```')
-  })
-})
-describe('fencen', () => {
-  test('wraps block content', () => {
-    expect(fencen('hello')).toBe('```\nhello\n```')
-  })
-  test('uses the selected block fence', () => {
-    expect(fencen('one\n```\ntwo')).toBe('````\none\n```\ntwo\n````')
-  })
-  test('supports inline fences', () => {
-    expect(fencen('hello', {inline: true})).toBe('`hello`')
-    expect(fencen('hello ` world', {inline: true})).toBe('`` hello ` world ``')
-  })
-  test('uses an XML language property for inline code', () => {
-    expect(fencen('const value = 1', {
-      inline: true,
-      language: 'ts',
-    })).toBe('<code language=\"ts\">const value = 1</code>')
-    expect(fencen('value', {
-      inline: true,
-      language: '\"ts&xml<',
-    })).toBe('<code language=\"&quot;ts&amp;xml&lt;\">value</code>')
-  })
-  test('throws when language requires an unsafe inline XML fence', () => {
-    expect(() => fencen('</code>', {
-      inline: true,
-      language: 'ts',
-    })).toThrow(RangeError)
-  })
-  test('supports automatic inline selection', () => {
-    expect(fencen('hello', {inline: 'auto'})).toBe('`hello`')
+  test('a language forces a block even for a single line', () => {
     expect(fencen('hello', {
       inline: 'auto',
       language: 'txt',
-    })).toBe('<code language=\"txt\">hello</code>')
-    expect(fencen('hello\nworld', {inline: 'auto'})).toBe('```\nhello\nworld\n```')
+    })).toBe('```txt\nhello\n```')
+    expect(fencen.inline('</code>', {language: 'html'})).toBe('```html\n</code>\n```')
   })
-  test('adds a language to Markdown block fences', () => {
-    expect(fencen('const value = 1', {language: 'ts'})).toBe('```ts\nconst value = 1\n```')
+})
+describe('trimming', () => {
+  const input = '\n  one  \r\n    two\t\n \n'
+  test('defaults to removing only surrounding blank lines', () => {
+    expect(fencen(input)).toBe('```\n  one  \r\n    two\t\n```')
+    expect(fencen(' \t\r\n  ', {trim: true})).toBe('```\n\n```')
   })
-  test('preserves non-trimmed line-break styles inside content', () => {
-    expect(fencen('hello\r\nworld')).toBe('```\nhello\r\nworld\n```')
+  test('can preserve all whitespace', () => {
+    expect(fencen.inline(input, {trim: false})).toBe(`\`${input}\``)
+  })
+  test('trims trailing whitespace independently of indentation and blank lines', () => {
+    expect(fencen(input, {trim: {lines: true}})).toBe('```\n\n  one\r\n    two\n\n\n```')
+  })
+  test('ignores blank lines when measuring shared indentation', () => {
+    expect(fencen(input, {trim: {indentation: true}})).toBe('```\n\none  \r\n  two\t\n\n\n```')
+  })
+  test('keeps indentation when a later line starts in the first column', () => {
+    expect(fencen('  one\ntwo', {trim: {indentation: true}})).toBe('```\n  one\ntwo\n```')
+  })
+  test('checks for fence collisions after combined trimming', () => {
+    const trim = {
+      vertical: true,
+      lines: true,
+      indentation: true,
+    }
+    expect(fencen('\n    ```  \r\n      body\t\n', {trim})).toBe('````\n```\r\n  body\n````')
   })
 })
