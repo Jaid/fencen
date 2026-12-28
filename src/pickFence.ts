@@ -1,17 +1,24 @@
+import getFence from 'safe-fence'
+
 type Fence = {
   closer: () => string
   isSafe: (input: string, language?: string) => boolean
   opener: (payload?: {language?: string}) => string
 }
 
-const makeBlock = (character: '`' | '~', length: number): Fence => {
+const makeBlock = (character: '`' | '~', length: number): [string, Fence] => {
   const delimiter = character.repeat(length)
-  const collision = new RegExp(`^ {0,3}${delimiter}`, 'mu')
-  return {
+  const options = {
+    characters: [character],
+    minLength: length,
+    maximum: length,
+    exhaustion: 'null',
+  } as const
+  return [delimiter, {
     opener: payload => `${delimiter}${payload?.language ?? ''}\n`,
     closer: () => `\n${delimiter}`,
-    isSafe: input => !collision.test(input),
-  }
+    isSafe: input => getFence(input, options) === delimiter,
+  }]
 }
 const makeInline = (length: number): Fence => {
   const delimiter = '`'.repeat(length)
@@ -28,8 +35,7 @@ const escapeAttribute = (input: string) => input
   .replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;')
-
-export const blockFences: Array<Fence> = [
+const markdownBlocks = new Map([
   makeBlock('`', 3),
   makeBlock('`', 4),
   makeBlock('`', 5),
@@ -41,12 +47,23 @@ export const blockFences: Array<Fence> = [
   makeBlock('`', 7),
   makeBlock('~', 7),
   makeBlock('`', 8),
-  {
-    opener: () => '<code>\n',
-    closer: () => '\n</code>',
-    isSafe: isCodeSafe,
-  },
-]
+])
+const codeBlock: Fence = {
+  opener: () => '<code>\n',
+  closer: () => '\n</code>',
+  isSafe: isCodeSafe,
+}
+const pickBlock = (input: string) => {
+  const delimiter = getFence(input, {
+    fallbackThreshold: 6,
+    maximum: 8,
+    exhaustion: 'null',
+  })
+  const fence = delimiter === null ? undefined : markdownBlocks.get(delimiter)
+  return fence ?? (isCodeSafe(input) ? codeBlock : undefined)
+}
+
+export const blockFences: Array<Fence> = [...markdownBlocks.values(), codeBlock]
 export const inlineFences: Array<Fence> = [
   makeInline(1),
   makeInline(2),
@@ -59,8 +76,7 @@ export const inlineFences: Array<Fence> = [
   },
 ]
 export const pickFence = (input: string, inline = false, language?: string): Fence => {
-  const candidates = inline ? inlineFences : blockFences
-  const fence = candidates.find(candidate => candidate.isSafe(input, language))
+  const fence = inline ? inlineFences.find(candidate => candidate.isSafe(input, language)) : pickBlock(input)
   if (!fence) {
     throw new RangeError('No safe fence is available.')
   }

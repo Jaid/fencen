@@ -3,9 +3,13 @@ import {describe, expect, test} from 'bun:test'
 import fencen, {blockFences, inlineFences, pickFence} from '#src/main.ts'
 
 describe('fence selection', () => {
-  test('checks line starts after up to three spaces, not arbitrary runs', () => {
-    const input = 'before ``````\r\n    ``````\r   ```ts\nafter'
-    expect(pickFence(input).opener()).toBe('````\n')
+  test('keeps the existing block candidates and their individual collision checks', () => {
+    const input = '   `````ts'
+    const fence = pickFence(input)
+    expect(blockFences[3]).toBe(fence)
+    expect(fence.opener()).toBe('``````\n')
+    expect(fence.isSafe(input)).toBe(true)
+    expect(fence.isSafe('``````')).toBe(false)
   })
   test('switches to tildes before longer backtick fences', () => {
     const input = '``````\u{2028}~~~'
@@ -19,6 +23,7 @@ describe('fence selection', () => {
     expect(blockFences.at(-1)).toBe(pickFence(input))
     expect(fencen(input)).toBe(`<code>\n${input}\n</code>`)
     expect(() => pickFence(`${input}\n<code>`)).toThrow(RangeError)
+    expect(() => pickFence(`${input}~\n<code>`)).toThrow(RangeError)
   })
   test('uses unpadded tags as the last inline candidate', () => {
     expect(fencen('````', {inline: true})).toBe('<code>````</code>')

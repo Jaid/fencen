@@ -59,6 +59,8 @@ inline.closer() // '</code>'
 
 Unlike `fencen`, `pickFence` honors an explicit inline request with a language. It selects the `<code>` renderer, which escapes the language attribute when you pass it to `opener`.
 
+For just the Markdown delimiter, use [safe-fence](https://www.npmjs.com/package/safe-fence). `fencen` uses it with `fallbackThreshold: 6` to prefer backticks through length 6, then maps the delimiter to a renderer. If no supported Markdown delimiter fits, it tries the `<code>` fallback.
+
 The exported arrays list candidates in preference order:
 
 - `blockFences`: 3–6 backticks, 3–6 tildes, 7 backticks, 7 tildes, 8 backticks and finally `<code>` on separate lines. A matching delimiter after 0–3 spaces at the start of any line rules out that candidate.
